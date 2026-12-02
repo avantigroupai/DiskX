@@ -74,7 +74,14 @@ enum SmartScope: String, CaseIterable, Identifiable {
 /// a stable id. SwiftUI diffs this on every list update, and comparing the derived
 /// strings would cost more than redrawing.
 struct Row: Identifiable, Equatable {
-    static func == (lhs: Row, rhs: Row) -> Bool { lhs.id == rhs.id && lhs.primaryBytes == rhs.primaryBytes }
+    static func == (lhs: Row, rhs: Row) -> Bool {
+        lhs.id == rhs.id
+            && lhs.primaryBytes == rhs.primaryBytes
+            && lhs.allocatedBytes == rhs.allocatedBytes
+            && lhs.barFraction == rhs.barFraction
+            && lhs.safeFraction == rhs.safeFraction
+            && lhs.isGhost == rhs.isGhost
+    }
     let node: FileNode
     let isGhost: Bool
     let ghostSuffix: String       // "…/Xcode/DerivedData · 6 levels deep"
@@ -82,7 +89,7 @@ struct Row: Identifiable, Equatable {
     let tier: SafetyTier
     let category: FileCategory
     let ageText: String
-    let primaryBytes: Int64       // reclaimable in Reclaim mode, allocated elsewhere
+    let primaryBytes: Int64       // allocated in All Files mode, reclaimable in Reclaimable mode
     let allocatedBytes: Int64
     let barFraction: Double       // share of the largest row in this listing
     let safeFraction: Double      // reclaimable share of own size
@@ -170,13 +177,31 @@ final class AppModel {
     private(set) var marks: [UInt64: FileNode] = [:]
 
     // Lenses
-    var sortMode: SortMode = .reclaim { didSet { refreshRows(resetCursor: true) } }
-    var sortReversed: Bool = false { didSet { refreshRows(resetCursor: true) } }
+    var listingFilter: ListingFilter = .allFiles
+    var sortMode: SortMode = .size { didSet { if !suppressRefresh { refreshRows(resetCursor: true) } } }
+    var sortReversed: Bool = false { didSet { if !suppressRefresh { refreshRows(resetCursor: true) } } }
     var viewMode: ViewMode = .both
-    var flatTop: Bool = false { didSet { refreshRows(resetCursor: true) } }
-    var scope: SmartScope? { didSet { if scope != nil { flatTop = true } else { refreshRows(resetCursor: true) } } }
-    var searchText: String = "" { didSet { refreshRows(resetCursor: true) } }
-    var showHidden: Bool = false { didSet { refreshRows(resetCursor: true) } }
+    var flatTop: Bool = false { didSet { if !suppressRefresh { refreshRows(resetCursor: true) } } }
+    var scope: SmartScope? {
+        didSet {
+            guard !suppressRefresh else { return }
+            if scope != nil { flatTop = true } else { refreshRows(resetCursor: true) }
+        }
+    }
+    var searchText: String = "" { didSet { if !suppressRefresh { refreshRows(resetCursor: true) } } }
+    /// Show dotfiles/dotfolders (e.g. `.cargo`, `.docker`, `.Trash`) by default —
+    /// on developer Macs they routinely hold tens of gigabytes.
+    var showHidden: Bool = true { didSet { if !suppressRefresh { refreshRows(resetCursor: true) } } }
+    private var suppressRefresh = false
+    private var savedSortByFilter: [ListingFilter: (SortMode, Bool)] = [
+        .allFiles: (.size, false),
+        .reclaimable: (.reclaim, false),
+    ]
+
+    // Permissions
+    private(set) var fullDiskAccessStatus: FullDiskAccessStatus = .denied
+    var hasFullDiskAccess: Bool { fullDiskAccessStatus == .granted }
+    var currentAppBundlePath: String { Bundle.main.bundlePath }
 
     // Goal mode
     var goalActive = false
@@ -211,9 +236,9 @@ final class AppModel {
         } else {
             var targets: [ScanTarget] = [
                 ScanTarget(name: "Home", path: NSHomeDirectory(), symbolName: "house"),
+                ScanTarget(name: "Macintosh HD", path: "/", symbolName: "internaldrive"),
                 ScanTarget(name: "Downloads", path: NSHomeDirectory() + "/Downloads", symbolName: "arrow.down.circle"),
                 ScanTarget(name: "Applications", path: "/Applications", symbolName: "app"),
-                ScanTarget(name: "Macintosh HD", path: "/", symbolName: "internaldrive"),
             ]
             let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey],
                                                                 options: [.skipHiddenVolumes]) ?? []
@@ -223,6 +248,7 @@ final class AppModel {
             }
             scanTargets = targets
         }
+        refreshFullDiskAccessStatus()
     }
 
     /// The location to scan automatically at launch; nil means show the welcome
@@ -247,6 +273,7 @@ final class AppModel {
 
         pendingDelete = nil
         scanTargetPath = path
+        refreshFullDiskAccessStatus()
         phase = .scanning
         root = nil
         analyzer = nil
@@ -395,7 +422,7 @@ final class AppModel {
         if flatTop || scope != nil {
             // Full-tree DFS is bounded (top-N heap) and cached: it re-runs only when
             // the tree meaningfully changed, not on every keystroke.
-            let key = "\(scanGeneration)|\(progress.dirsScanned)|\(scope?.rawValue ?? "")|\(String(describing: phase))|\(freedThisSession)|\(undoStack.count)"
+            let key = "\(scanGeneration)|\(progress.dirsScanned)|\(listingFilter.rawValue)|\(scope?.rawValue ?? "")|\(String(describing: phase))|\(freedThisSession)|\(undoStack.count)"
             if key != flatCacheKey {
                 var files = root.largestFiles(limit: 2000)
                 if let scope, let analyzer {
@@ -403,6 +430,10 @@ final class AppModel {
                     // Scopes also surface whole safe directories (DerivedData, node_modules…).
                     let dirSpots = analyzer.hotspots.filter { scope.matches(info: analyzer.info(for: $0.node), node: $0.node) }
                     files = (dirSpots.map(\.node) + files).uniqued()
+                } else if listingFilter == .reclaimable, let analyzer {
+                    let reclaimFiles = files.filter { listingFilter.includes($0, info: analyzer.info(for: $0)) }
+                    let dirSpots = analyzer.hotspots.map(\.node)
+                    files = (dirSpots + reclaimFiles).uniqued()
                 }
                 flatCache = Array(files.prefix(500))
                 flatCacheKey = key
@@ -411,7 +442,7 @@ final class AppModel {
         } else {
             guard let current = currentNode else { rows = []; return }
             listing = current.children
-            if sortMode == .reclaim, let analyzer, let current = currentNode {
+            if listingFilter == .reclaimable && sortMode == .reclaim, let analyzer, let current = currentNode {
                 let childIDs = Set(current.children.map(\.id))
                 ghosts = analyzer.hotspots
                     .filter { isDescendant($0.node, of: current) && !childIDs.contains($0.node.id) && $0.node.id != current.id }
@@ -452,16 +483,26 @@ final class AppModel {
             infoByID[ghost.id] = analyzer?.info(for: ghost) ?? ReclaimAnalyzer.computeStandalone(node: ghost, now: now)
         }
 
+        let applyReclaimFilter = listingFilter == .reclaimable && scope == nil && analyzer != nil
+        if applyReclaimFilter {
+            filtered = filtered.filter { listingFilter.includes($0, info: infoByID[$0.id]!) }
+        }
+
         let sorted = sortNodes(filtered, infos: infoByID, now: now)
-        let maxSize = max(sorted.map(\.allocatedSize).max() ?? 1, 1)
+        let maxSize: Int64
+        if applyReclaimFilter {
+            maxSize = max(sorted.map { listingFilter.displayBytes(for: $0, info: infoByID[$0.id]!) }.max() ?? 1, 1)
+        } else {
+            maxSize = max(sorted.map(\.allocatedSize).max() ?? 1, 1)
+        }
 
         var newRows: [Row] = []
         newRows.reserveCapacity(sorted.count + ghosts.count)
         for (ghost, _) in ghosts {
-            newRows.append(makeRow(ghost, maxSize: maxSize, isGhost: true, info: infoByID[ghost.id]!))
+            newRows.append(makeRow(ghost, maxSize: maxSize, isGhost: true, info: infoByID[ghost.id]!, useReclaimBytes: applyReclaimFilter))
         }
         for node in sorted {
-            newRows.append(makeRow(node, maxSize: maxSize, isGhost: false, info: infoByID[node.id]!))
+            newRows.append(makeRow(node, maxSize: maxSize, isGhost: false, info: infoByID[node.id]!, useReclaimBytes: applyReclaimFilter))
         }
         rows = newRows
 
@@ -482,9 +523,13 @@ final class AppModel {
         }
     }
 
-    private func makeRow(_ node: FileNode, maxSize: Int64, isGhost: Bool, info: ReclaimInfo) -> Row {
+    private func makeRow(_ node: FileNode,
+                         maxSize: Int64,
+                         isGhost: Bool,
+                         info: ReclaimInfo,
+                         useReclaimBytes: Bool) -> Row {
         let alloc = node.allocatedSize
-        let primary = sortMode == .reclaim && info.safeReclaimBytes > 0 ? info.safeReclaimBytes : alloc
+        let primary = useReclaimBytes ? listingFilter.displayBytes(for: node, info: info) : alloc
         var suffix = ""
         if isGhost, let current = currentNode {
             let currentPath = current.path
@@ -493,6 +538,10 @@ final class AppModel {
             let depth = rel.components(separatedBy: "/").count
             suffix = "…/\(rel.components(separatedBy: "/").suffix(2).joined(separator: "/")) · \(depth) levels deep"
         }
+        let bar = Double(primary) / Double(maxSize)
+        let safeFrac = useReclaimBytes
+            ? 1.0
+            : (alloc > 0 ? Double(info.safeReclaimBytes) / Double(alloc) : 0)
         return Row(node: node,
                    isGhost: isGhost,
                    ghostSuffix: suffix,
@@ -502,8 +551,8 @@ final class AppModel {
                    ageText: Format.age(unixTime: node.lastTouched),
                    primaryBytes: primary,
                    allocatedBytes: alloc,
-                   barFraction: Double(alloc) / Double(maxSize),
-                   safeFraction: alloc > 0 ? Double(info.safeReclaimBytes) / Double(alloc) : 0)
+                   barFraction: min(max(bar, 0), 1),
+                   safeFraction: min(max(safeFrac, 0), 1))
     }
 
     private func sortNodes(_ nodes: [FileNode], infos: [UInt64: ReclaimInfo], now: TimeInterval) -> [FileNode] {
@@ -982,10 +1031,59 @@ final class AppModel {
         }
     }
 
+    func refreshFullDiskAccessStatus() {
+        fullDiskAccessStatus = FullDiskAccess.check(isSandboxed: AccessManager.isSandboxed)
+    }
+
+    func recheckFullDiskAccessAndRescan() {
+        refreshFullDiskAccessStatus()
+        if hasFullDiskAccess {
+            showToast("Full Disk Access is active — rescanning")
+            rescan()
+        } else {
+            showToast("Still not active for this build — remove & re-add DiskX in Settings, then relaunch")
+        }
+    }
+
+    func copyCurrentAppPath() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(currentAppBundlePath, forType: .string)
+        showToast("App path copied")
+    }
+
     func openFullDiskAccessSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func selectListingFilter(_ filter: ListingFilter) {
+        if filter == listingFilter {
+            if filter == .allFiles && scope != nil {
+                suppressRefresh = true
+                scope = nil
+                flatTop = false
+                suppressRefresh = false
+                refreshRows(resetCursor: true)
+            }
+            return
+        }
+        savedSortByFilter[listingFilter] = (sortMode, sortReversed)
+        let next = savedSortByFilter[filter] ?? (filter.defaultSortMode, false)
+        suppressRefresh = true
+        listingFilter = filter
+        if filter == .allFiles && scope != nil {
+            scope = nil
+            flatTop = false
+        }
+        sortMode = next.0
+        sortReversed = next.1
+        suppressRefresh = false
+        refreshRows(resetCursor: true)
+    }
+
+    func toggleListingFilter() {
+        selectListingFilter(listingFilter == .allFiles ? .reclaimable : .allFiles)
     }
 
     func showToast(_ message: String) {

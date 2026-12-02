@@ -61,9 +61,13 @@ struct MainWindowView: View {
         .onAppear {
             installKeyMonitor()
             (AppTheme(rawValue: UserDefaults.standard.string(forKey: AppTheme.storageKey) ?? "") ?? .system).apply()
+            model.refreshFullDiskAccessStatus()
             if model.phase == .idle, let path = model.autoScanPath {
                 model.startScan(path: path)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshFullDiskAccessStatus()
         }
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -110,6 +114,14 @@ struct MainWindowView: View {
             scanControl
         }
         ToolbarItemGroup {
+            Picker("Show", selection: filterBinding) {
+                ForEach(ListingFilter.allCases) { filter in
+                    Text(filter.label).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .help("Toggle between All Files (every file & folder by disk space) and Reclaimable (build folders, caches, installers) — key A")
+
             Picker("Sort", selection: sortBinding) {
                 ForEach(SortMode.allCases) { mode in
                     Label(mode.label, systemImage: mode.symbolName).tag(mode)
@@ -135,6 +147,10 @@ struct MainWindowView: View {
 
             SearchField(model: model)
         }
+    }
+
+    private var filterBinding: Binding<ListingFilter> {
+        Binding(get: { model.listingFilter }, set: { model.selectListingFilter($0) })
     }
 
     private var sortBinding: Binding<SortMode> {

@@ -9,6 +9,7 @@ private struct TreemapTile: Identifiable {
     let node: FileNode
     let rect: CGRect
     let tier: SafetyTier
+    let displayBytes: Int64
     let topLevelID: UInt64
     let isSubTile: Bool
     /// Top-level directory tile that reserved a label band and shows sub-tiles.
@@ -23,6 +24,8 @@ private struct TileCacheKey: Equatable {
     let rowsCount: Int
     let allocated: Int64
     let hasAnalyzer: Bool
+    let listingFilter: ListingFilter
+    let showHidden: Bool
 }
 
 /// Reference box: memoized geometry refreshed during body evaluation without
@@ -37,6 +40,7 @@ private struct HoverReadout: Equatable {
     let id: UInt64
     let name: String
     let bytes: Int64
+    let totalBytes: Int64
     let tierLabel: String
     let location: CGPoint
 }
@@ -64,12 +68,19 @@ struct TreemapView: View {
         let cursorID = model.cursorRow?.id
         let markedIDs = Set(model.marks.keys)
         let rowsCount = model.rows.count
+        let listingFilter = model.listingFilter
+        let showHidden = model.showHidden
 
         GeometryReader { geo in
-            let tiles = cachedTiles(for: current, size: geo.size, analyzer: analyzer, rowsCount: rowsCount)
+            let tiles = cachedTiles(for: current,
+                                    size: geo.size,
+                                    analyzer: analyzer,
+                                    rowsCount: rowsCount,
+                                    listingFilter: listingFilter,
+                                    showHidden: showHidden)
             ZStack(alignment: .topLeading) {
                 if tiles.isEmpty {
-                    emptyState(phase: phase)
+                    emptyState(phase: phase, listingFilter: listingFilter)
                         .frame(width: geo.size.width, height: geo.size.height)
                 } else {
                     tileCanvas(tiles: tiles,
@@ -135,7 +146,8 @@ struct TreemapView: View {
                     guard hover?.id != tile.id || moved > 24 else { return }
                     hover = HoverReadout(id: tile.id,
                                          name: tile.node.name,
-                                         bytes: tile.node.allocatedSize,
+                                         bytes: tile.displayBytes,
+                                         totalBytes: tile.node.allocatedSize,
                                          tierLabel: tile.tier.label,
                                          location: location)
                 } else {
@@ -155,12 +167,14 @@ struct TreemapView: View {
 
     // MARK: - Empty / loading
 
-    private func emptyState(phase: ScanPhase) -> some View {
+    private func emptyState(phase: ScanPhase, listingFilter: ListingFilter) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: phase == .scanning ? "square.grid.3x3" : "square.dashed")
+            Image(systemName: phase == .scanning ? "square.grid.3x3" : (listingFilter == .reclaimable ? "sparkles" : "square.dashed"))
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(.tertiary)
-            Text(phase == .scanning ? "Scanning…" : "No data")
+            Text(phase == .scanning
+                 ? "Scanning…"
+                 : (listingFilter == .reclaimable ? "No reclaimable space here" : "No data"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }
@@ -175,7 +189,9 @@ struct TreemapView: View {
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(Format.bytes(info.bytes))
+            Text(info.bytes < info.totalBytes
+                 ? "\(Format.bytes(info.bytes)) of \(Format.bytes(info.totalBytes))"
+                 : Format.bytes(info.bytes))
                 .font(.system(size: 11))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -228,7 +244,9 @@ struct TreemapView: View {
     private func cachedTiles(for current: FileNode?,
                              size: CGSize,
                              analyzer: ReclaimAnalyzer?,
-                             rowsCount: Int) -> [TreemapTile] {
+                             rowsCount: Int,
+                             listingFilter: ListingFilter,
+                             showHidden: Bool) -> [TreemapTile] {
         guard let current, size.width > 8, size.height > 8 else {
             cache.key = nil
             cache.tiles = []
@@ -240,9 +258,15 @@ struct TreemapView: View {
                                height: size.height,
                                rowsCount: rowsCount,
                                allocated: current.allocatedSize,
-                               hasAnalyzer: analyzer != nil)
+                               hasAnalyzer: analyzer != nil,
+                               listingFilter: listingFilter,
+                               showHidden: showHidden)
         if cache.key == key { return cache.tiles }
-        let built = Self.buildTiles(current: current, size: size, analyzer: analyzer)
+        let built = Self.buildTiles(current: current,
+                                    size: size,
+                                    analyzer: analyzer,
+                                    listingFilter: listingFilter,
+                                    showHidden: showHidden)
         cache.key = key
         cache.tiles = built
         cache.topLevelByID = Dictionary(built.lazy.filter { !$0.isSubTile }.map { ($0.node.id, $0.node) },
@@ -254,22 +278,41 @@ struct TreemapView: View {
     /// with one extra level of recursion inside large directory tiles.
     private static func buildTiles(current: FileNode,
                                    size: CGSize,
-                                   analyzer: ReclaimAnalyzer?) -> [TreemapTile] {
-        let children = current.children
-            .filter { $0.allocatedSize > 0 }
-            .sorted { $0.allocatedSize > $1.allocatedSize }
-        guard !children.isEmpty else { return [] }
+                                   analyzer: ReclaimAnalyzer?,
+                                   listingFilter: ListingFilter,
+                                   showHidden: Bool) -> [TreemapTile] {
+        let useReclaim = listingFilter == .reclaimable && analyzer != nil
 
-        let byID = Dictionary(children.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let items = children.map { TreemapLayout.Item(id: $0.id, weight: Double($0.allocatedSize)) }
+        func tileMetric(for node: FileNode) -> (bytes: Int64, tier: SafetyTier)? {
+            if !showHidden && node.name.hasPrefix(".") { return nil }
+            let info = analyzer?.info(for: node)
+            let tier = info?.tier ?? .review
+            if useReclaim, let info {
+                guard listingFilter.includes(node, info: info) else { return nil }
+                let bytes = listingFilter.displayBytes(for: node, info: info)
+                return bytes > 0 ? (bytes, tier) : nil
+            }
+            return node.allocatedSize > 0 ? (node.allocatedSize, tier) : nil
+        }
+
+        let entries: [(node: FileNode, bytes: Int64, tier: SafetyTier)] = current.children
+            .compactMap { child in
+                guard let m = tileMetric(for: child) else { return nil }
+                return (child, m.bytes, m.tier)
+            }
+            .sorted { $0.bytes > $1.bytes }
+        guard !entries.isEmpty else { return [] }
+
+        let byID = Dictionary(entries.map { ($0.node.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = entries.map { TreemapLayout.Item(id: $0.node.id, weight: Double($0.bytes)) }
         let placements = TreemapLayout.layout(items: items, in: CGRect(origin: .zero, size: size))
 
         var tiles: [TreemapTile] = []
         tiles.reserveCapacity(placements.count * 4)
 
         for placement in placements {
-            guard let node = byID[placement.id] else { continue }
-            let tier = analyzer?.info(for: node).tier ?? .review
+            guard let entry = byID[placement.id] else { continue }
+            let node = entry.node
 
             var subTiles: [TreemapTile] = []
             if node.isDirectory, placement.rect.width > 120, placement.rect.height > 80 {
@@ -282,20 +325,24 @@ struct TreemapView: View {
                     inner.size.height -= 22
                 }
                 if inner.width > 4, inner.height > 4 {
-                    let subChildren = node.children
-                        .filter { $0.allocatedSize > 0 }
-                        .sorted { $0.allocatedSize > $1.allocatedSize }
+                    let subEntries: [(node: FileNode, bytes: Int64, tier: SafetyTier)] = node.children
+                        .compactMap { subChild in
+                            guard let m = tileMetric(for: subChild) else { return nil }
+                            return (subChild, m.bytes, m.tier)
+                        }
+                        .sorted { $0.bytes > $1.bytes }
                         .prefix(256)
-                    let subByID = Dictionary(subChildren.map { ($0.id, $0) },
+                        .map { $0 }
+                    let subByID = Dictionary(subEntries.map { ($0.node.id, $0) },
                                              uniquingKeysWith: { first, _ in first })
-                    let subItems = subChildren.map { TreemapLayout.Item(id: $0.id, weight: Double($0.allocatedSize)) }
+                    let subItems = subEntries.map { TreemapLayout.Item(id: $0.node.id, weight: Double($0.bytes)) }
                     for sub in TreemapLayout.layout(items: subItems, in: inner)
                     where sub.rect.width >= 3 && sub.rect.height >= 3 {
-                        guard let subNode = subByID[sub.id] else { continue }
-                        let subTier = analyzer?.info(for: subNode).tier ?? .review
-                        subTiles.append(TreemapTile(node: subNode,
+                        guard let subEntry = subByID[sub.id] else { continue }
+                        subTiles.append(TreemapTile(node: subEntry.node,
                                                     rect: sub.rect,
-                                                    tier: subTier,
+                                                    tier: subEntry.tier,
+                                                    displayBytes: subEntry.bytes,
                                                     topLevelID: node.id,
                                                     isSubTile: true,
                                                     hasLabelBand: false))
@@ -304,7 +351,8 @@ struct TreemapView: View {
             }
             tiles.append(TreemapTile(node: node,
                                      rect: placement.rect,
-                                     tier: tier,
+                                     tier: entry.tier,
+                                     displayBytes: entry.bytes,
                                      topLevelID: node.id,
                                      isSubTile: false,
                                      hasLabelBand: !subTiles.isEmpty))
@@ -357,7 +405,7 @@ struct TreemapView: View {
                     .foregroundStyle(Color.primary.opacity(0.85)))
             layer.draw(name, at: CGPoint(x: band.minX, y: band.midY), anchor: .leading)
             let bytes = layer.resolve(
-                Text(Format.bytes(tile.node.allocatedSize))
+                Text(Format.bytes(tile.displayBytes))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Color.primary.opacity(0.55)))
             let bounds = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 14)
@@ -376,7 +424,7 @@ struct TreemapView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.85)))
             let bytes = layer.resolve(
-                Text(Format.bytes(tile.node.allocatedSize))
+                Text(Format.bytes(tile.displayBytes))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Color.primary.opacity(0.55)))
             if inner.height >= 28 {

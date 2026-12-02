@@ -65,6 +65,17 @@ struct DiskXApp: App {
                     .keyboardShortcut("y", modifiers: .command)
             }
             CommandMenu("Sort") {
+                Picker("Show", selection: Binding(get: { model.listingFilter }, set: { model.selectListingFilter($0) })) {
+                    ForEach(ListingFilter.allCases) { filter in
+                        Text(filter.label).tag(filter)
+                    }
+                }
+                Button(model.listingFilter == .allFiles ? "Switch to Reclaimable Only" : "Switch to All Files") {
+                    model.toggleListingFilter()
+                }
+                Toggle("Show Hidden Files", isOn: $model.showHidden)
+                    .keyboardShortcut(".", modifiers: [.command, .shift])
+                Divider()
                 Picker("Sort By", selection: Binding(get: { model.sortMode }, set: { model.selectSort($0) })) {
                     ForEach(SortMode.allCases) { mode in
                         Text(mode.label).tag(mode)

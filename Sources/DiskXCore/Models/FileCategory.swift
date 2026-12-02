@@ -83,9 +83,10 @@ public enum FileCategory: String, CaseIterable, Sendable {
 
     /// Directory names whose entire contents are build artifacts.
     static let buildArtifactDirNames: Set<String> = [
-        "node_modules", "deriveddata", ".build", "build", "target", "dist", ".gradle",
+        "node_modules", "deriveddata", ".build", "build", "target", "shared-target", "dist", ".gradle",
         "pods", ".venv", "venv", "__pycache__", ".tox", ".next", ".nuxt", ".turbo",
         ".cache", "cmake-build-debug", "cmake-build-release", ".parcel-cache",
+        ".pytest_cache", ".mypy_cache", ".ruff_cache", ".svelte-kit", ".zig-cache", "zig-out",
     ]
 
     /// Path substrings that mark caches.

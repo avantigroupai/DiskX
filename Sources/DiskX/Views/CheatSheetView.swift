@@ -100,6 +100,8 @@ struct CheatSheetView: View {
     ]
 
     private static let sortView: [Shortcut] = [
+        Shortcut(["A"], "All Files / Reclaimable"),
+        Shortcut(["⇧⌘."], "Hidden files"),
         Shortcut(["1 – 6"], "Sorts"),
         Shortcut(["S"], "Cycle sort"),
         Shortcut(["⇧S"], "Reverse sort order"),

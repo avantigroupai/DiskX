@@ -11,8 +11,13 @@ public struct ScanProgress: Sendable {
     public var dirsScanned: Int64 = 0
     public var bytesFound: Int64 = 0
     public var deniedDirs: Int64 = 0
+    /// Bounded sample of directory paths that could not be opened during this scan,
+    /// surfaced in the UI popover so users can inspect what was skipped and why.
+    public var deniedPathsSample: [String] = []
     public var currentPath: String = ""
     public var finished: Bool = false
+
+    public static let maxDeniedPathsSample = 50
 }
 
 /// Why a scan did not produce a tree.
@@ -244,8 +249,14 @@ public final class ScanSession: @unchecked Sendable {
         // finishes. Non-blocking returns immediately (EAGAIN/ENOTSUP) instead.
         let fd = open(job.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
-            if errno == EACCES || errno == EPERM || errno == EAGAIN || errno == ENOTSUP {
-                progressLock.withLock { $0.deniedDirs += 1 }
+            let err = errno
+            if err == EACCES || err == EPERM || err == EAGAIN || err == ENOTSUP {
+                progressLock.withLock {
+                    $0.deniedDirs = SaturatingMath.add($0.deniedDirs, 1)
+                    if $0.deniedPathsSample.count < ScanProgress.maxDeniedPathsSample {
+                        $0.deniedPathsSample.append(job.path)
+                    }
+                }
             }
             job.node.markScanComplete()
             return

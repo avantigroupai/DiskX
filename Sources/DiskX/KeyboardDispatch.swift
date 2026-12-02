@@ -89,6 +89,11 @@ extension AppModel {
             if key == "o" && shift && !option {
                 openSelection(); return true
             }
+            if key == "." && shift && !option {
+                showHidden.toggle()
+                showToast(showHidden ? "Showing hidden files" : "Hiding dot-files")
+                return true
+            }
             return false
         }
 
@@ -128,6 +133,8 @@ extension AppModel {
             toggleSortDirection(); return true
         case key == "s":
             cycleSort(); return true
+        case key == "a" && !shift && !option:
+            toggleListingFilter(); return true
         case key == "1": selectSort(.reclaim); return true
         case key == "2": selectSort(.size); return true
         case key == "3": selectSort(.untouched); return true

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import DiskXCore
 
 /// App-wide appearance: follow the system, or pin light/dark.
 enum AppTheme: String, CaseIterable, Identifiable {
@@ -54,7 +55,40 @@ struct SettingsView: View {
                 }
             }
             Section("Browsing") {
-                Toggle("Show hidden files", isOn: $model.showHidden)
+                Picker("Show", selection: Binding(get: { model.listingFilter }, set: { model.selectListingFilter($0) })) {
+                    ForEach(ListingFilter.allCases) { filter in
+                        Text(filter.label).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Toggle("Show hidden files & folders (e.g. .cargo, .Trash)", isOn: $model.showHidden)
+            }
+            if model.fullDiskAccessStatus != .notApplicable {
+                Section("Permissions") {
+                    LabeledContent("Full Disk Access") {
+                        HStack(spacing: 6) {
+                            Image(systemName: model.hasFullDiskAccess ? "checkmark.circle" : "lock")
+                                .foregroundStyle(model.hasFullDiskAccess ? .primary : .secondary)
+                            Text(model.hasFullDiskAccess ? "Granted" : "Not granted for this build")
+                                .foregroundStyle(model.hasFullDiskAccess ? .primary : .secondary)
+                        }
+                    }
+                    LabeledContent("Running App") {
+                        Text(model.currentAppBundlePath)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Open Full Disk Access Settings…") {
+                            model.openFullDiskAccessSettings()
+                        }
+                        Button("Recheck") {
+                            model.refreshFullDiskAccessStatus()
+                        }
+                    }
+                }
             }
             Section("Privacy") {
                 LabeledContent("Telemetry") { Text("None — DiskX never phones home").foregroundStyle(.secondary) }
@@ -62,7 +96,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420)
+        .frame(width: 460)
         .fixedSize()
+        .onAppear { model.refreshFullDiskAccessStatus() }
     }
 }

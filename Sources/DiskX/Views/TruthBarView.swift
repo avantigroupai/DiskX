@@ -15,6 +15,7 @@ struct TruthBarView: View {
     let model: AppModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingAccessPopover = false
 
     private static let stripHeight: CGFloat = 72
     private static let barHeight: CGFloat = 20
@@ -258,13 +259,35 @@ struct TruthBarView: View {
     }
 
     private var fullDiskAccessChip: some View {
-        Button {
-            model.openFullDiskAccessSettings()
+        let count = model.progress.deniedDirs
+        let status = model.fullDiskAccessStatus
+        let symbol: String
+        let label: String
+        let helpText: String
+
+        switch status {
+        case .granted:
+            symbol = "checkmark.shield"
+            label = "(\(count)) macOS-protected folders skipped"
+            helpText = "Full Disk Access is active. Click to inspect folders restricted by macOS (root-only, SIP, or cloud placeholders)."
+        case .denied:
+            symbol = "lock"
+            label = "(\(count)) folders unreadable — Full Disk Access"
+            helpText = "Full Disk Access is not active for this running app. Click for details and System Settings link."
+        case .notApplicable:
+            symbol = "lock"
+            label = "(\(count)) folders unreadable"
+            helpText = "Some folders could not be read. Click to inspect skipped folders."
+        }
+
+        return Button {
+            model.refreshFullDiskAccessStatus()
+            showingAccessPopover.toggle()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "lock")
+                Image(systemName: symbol)
                     .font(.system(size: 9, weight: .medium))
-                Text("(\(model.progress.deniedDirs)) folders unreadable — grant Full Disk Access")
+                Text(label)
                     .font(.caption2)
             }
             .foregroundStyle(.secondary)
@@ -274,6 +297,115 @@ struct TruthBarView: View {
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .help("Some folders could not be read. Grant DiskX Full Disk Access in System Settings → Privacy & Security for a complete scan.")
+        .help(helpText)
+        .popover(isPresented: $showingAccessPopover, arrowEdge: .bottom) {
+            accessPopoverContent(count: count, status: status)
+        }
+    }
+
+    private func accessPopoverContent(count: Int64, status: FullDiskAccessStatus) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: status == .granted ? "checkmark.circle" : "lock")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Text(status == .granted
+                     ? "Full Disk Access is active"
+                     : status == .denied
+                        ? "Full Disk Access not active for this build"
+                        : "Restricted folders")
+                    .font(.headline)
+            }
+
+            switch status {
+            case .granted:
+                Text("DiskX has Full Disk Access. The \(Format.count(count)) skipped folder\(count == 1 ? "" : "s") below are restricted by macOS itself (root-only permissions, SIP, or cloud placeholders).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .denied:
+                Text("macOS blocked \(Format.count(count)) folder\(count == 1 ? "" : "s"). Grant Full Disk Access in System Settings → Privacy & Security, then relaunch DiskX.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Already enabled in Settings?")
+                        .font(.caption.weight(.semibold))
+                    Text("After updating DiskX or running a different copy, remove the old entry from Full Disk Access, add this exact app, and relaunch:")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        Text(model.currentAppBundlePath)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Button("Copy") { model.copyCurrentAppPath() }
+                            .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+                }
+            case .notApplicable:
+                Text("Some folders inside the chosen location could not be read due to macOS permissions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !model.progress.deniedPathsSample.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Skipped folders\(count > Int64(model.progress.deniedPathsSample.count) ? " (showing first \(model.progress.deniedPathsSample.count) of \(Format.count(count)))" : "")")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(model.progress.deniedPathsSample, id: \.self) { path in
+                                Text(path)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 110)
+                    .padding(6)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+
+            HStack(spacing: 8) {
+                if status == .denied {
+                    Button("Open Full Disk Access Settings…") {
+                        showingAccessPopover = false
+                        model.openFullDiskAccessSettings()
+                    }
+                    .controlSize(.small)
+                    Button("Recheck & Rescan") {
+                        showingAccessPopover = false
+                        model.recheckFullDiskAccessAndRescan()
+                    }
+                    .controlSize(.small)
+                } else if status == .notApplicable {
+                    Button("Choose Folder…") {
+                        showingAccessPopover = false
+                        model.chooseFolder()
+                    }
+                    .controlSize(.small)
+                }
+                Spacer()
+                Button("Done") { showingAccessPopover = false }
+                    .controlSize(.small)
+            }
+        }
+        .lineLimit(nil)
+        .padding(14)
+        .frame(width: 400)
     }
 }

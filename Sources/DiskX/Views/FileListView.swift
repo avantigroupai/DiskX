@@ -69,13 +69,21 @@ struct FileListView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "tray")
+        VStack(spacing: 10) {
+            Image(systemName: model.listingFilter == .reclaimable ? "sparkles" : "tray")
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.tertiary)
-            Text("Nothing here")
+            Text(model.listingFilter == .reclaimable && model.scope == nil && model.searchText.isEmpty
+                 ? "No reclaimable items in this folder"
+                 : "Nothing here")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
+            if model.listingFilter == .reclaimable && model.scope == nil && model.searchText.isEmpty {
+                Button("Show All Files") {
+                    model.selectListingFilter(.allFiles)
+                }
+                .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -238,14 +246,11 @@ private struct ListColumnHeaderBar: View {
             .help("Sort by Untouched duration (Key 3)")
 
             Button {
-                if model.sortMode == .size {
-                    model.toggleSortDirection()
-                } else {
-                    model.selectSort(.size)
-                }
+                let targetSort: SortMode = model.listingFilter == .reclaimable ? .reclaim : .size
+                model.selectSort(targetSort)
             } label: {
                 HStack(spacing: 3) {
-                    Text(model.sortMode == .reclaim ? "RECLAIMABLE" : "SIZE")
+                    Text(model.listingFilter == .reclaimable ? "RECLAIMABLE" : "SIZE")
                         .font(.system(size: 10, weight: (model.sortMode == .size || model.sortMode == .reclaim) ? .bold : .medium))
                     if model.sortMode == .size || model.sortMode == .reclaim {
                         Image(systemName: model.sortReversed ? "chevron.up" : "chevron.down")
@@ -255,7 +260,9 @@ private struct ListColumnHeaderBar: View {
                 .foregroundStyle((model.sortMode == .size || model.sortMode == .reclaim) ? .primary : .secondary)
             }
             .buttonStyle(.plain)
-            .help("Sort by Size (Key 2) / Reclaim (Key 1)")
+            .help(model.listingFilter == .reclaimable
+                  ? "Sort by Reclaimable (Key 1)"
+                  : "Sort by Size (Key 2)")
         }
         .padding(.leading, 54)
         .padding(.trailing, 22)
@@ -325,7 +332,12 @@ private struct FileRowView: View {
                     .font(.system(size: 13))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
-                if row.node.isDirectory {
+                if model.listingFilter == .reclaimable && row.primaryBytes < row.allocatedBytes {
+                    Text("of \(Format.bytes(row.allocatedBytes))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                } else if row.node.isDirectory {
                     Text(Format.count(row.node.fileCount) + " files")
                         .font(.caption)
                         .monospacedDigit()
