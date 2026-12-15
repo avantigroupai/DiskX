@@ -6,12 +6,11 @@ struct ReclaimSheet: View {
     let model: AppModel
     let selection: ReclaimSelection
 
-    @State private var selectedIDs: Set<UInt64>
+    @State private var selectedIDs: Set<UInt64> = []
 
     init(model: AppModel, selection: ReclaimSelection) {
         self.model = model
         self.selection = selection
-        _selectedIDs = State(initialValue: Set(selection.items.map(\.id)))
     }
 
     private var selectedItems: [FileNode] {
@@ -27,7 +26,7 @@ struct ReclaimSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Reclaim from \(selection.folder.name)")
                     .font(.title3.weight(.semibold))
-                Text("Safe-to-delete items are checked. Fully safe folders are grouped together.")
+                Text("Select safe-to-delete items to review. Fully safe folders are grouped together.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

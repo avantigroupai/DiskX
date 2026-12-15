@@ -778,6 +778,7 @@ final class AppModel {
             return
         }
         let items = analyzer.safeReclaimItems(under: folder)
+            .sorted { $0.allocatedSize > $1.allocatedSize }
         guard !items.isEmpty else {
             showToast("No safe-to-delete items in this folder")
             return
