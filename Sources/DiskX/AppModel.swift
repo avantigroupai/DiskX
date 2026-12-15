@@ -117,6 +117,24 @@ struct DeletePlan: Identifiable {
     var identities: [UInt64: FileIdentity] = [:]
 }
 
+struct ReclaimSelection: Identifiable {
+    let id = UUID()
+    let folder: FileNode
+    let items: [FileNode]
+}
+
+enum AppSheet: Identifiable {
+    case reclaim(ReclaimSelection)
+    case delete(DeletePlan)
+
+    var id: UUID {
+        switch self {
+        case .reclaim(let selection): return selection.id
+        case .delete(let plan): return plan.id
+        }
+    }
+}
+
 /// One trashed item, retained so ⌘Z can move it back and re-attach its node with
 /// exactly the byte counts that were subtracted on delete.
 struct TrashRecord {
@@ -210,6 +228,7 @@ final class AppModel {
 
     // Deletion & undo
     var pendingDelete: DeletePlan?
+    var activeSheet: AppSheet?
     private(set) var undoStack: [[TrashRecord]] = []
     private(set) var freedThisSession: Int64 = 0
     var isTrashing = false
@@ -272,6 +291,7 @@ final class AppModel {
         let generation = scanGeneration
 
         pendingDelete = nil
+        activeSheet = nil
         scanTargetPath = path
         refreshFullDiskAccessStatus()
         phase = .scanning
@@ -752,6 +772,23 @@ final class AppModel {
 
     // MARK: - Delete flow
 
+    func presentReclaim(for folder: FileNode) {
+        guard phase == .done, let analyzer else {
+            showToast("Reclaim is available when the scan finishes")
+            return
+        }
+        let items = analyzer.safeReclaimItems(under: folder)
+        guard !items.isEmpty else {
+            showToast("No safe-to-delete items in this folder")
+            return
+        }
+        activeSheet = .reclaim(ReclaimSelection(folder: folder, items: items))
+    }
+
+    func cancelReclaim() {
+        activeSheet = nil
+    }
+
     /// Builds and presents a delete plan. Pass `only:` to act on exactly one node
     /// (context menu), bypassing marks and selection.
     func requestDelete(only explicitNode: FileNode) {
@@ -815,19 +852,23 @@ final class AppModel {
             showToast(notes.first ?? "Nothing deletable in selection")
             return
         }
-        pendingDelete = DeletePlan(items: deletable, totalBytes: totalBytes, safeBytes: safeBytes,
-                                   risky: risky, riskReason: riskReason,
-                                   excludedProtected: protectedItems, notes: notes,
-                                   identities: identities)
+        let plan = DeletePlan(items: deletable, totalBytes: totalBytes, safeBytes: safeBytes,
+                              risky: risky, riskReason: riskReason,
+                              excludedProtected: protectedItems, notes: notes,
+                              identities: identities)
+        pendingDelete = plan
+        activeSheet = .delete(plan)
     }
 
     func cancelDelete() {
         pendingDelete = nil     // marks intentionally preserved
+        activeSheet = nil
     }
 
     func confirmDelete() {
         guard let plan = pendingDelete, !isTrashing else { return }
         pendingDelete = nil
+        activeSheet = nil
         isTrashing = true
         let items = plan.items
         let identities = plan.identities
