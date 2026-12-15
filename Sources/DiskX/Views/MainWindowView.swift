@@ -55,8 +55,19 @@ struct MainWindowView: View {
         }
         .animation(.spring(duration: 0.25), value: model.toast != nil)
         .animation(.spring(duration: 0.2), value: model.goalActive)
-        .sheet(item: $model.pendingDelete) { plan in
-            ConfirmSheet(model: model, plan: plan)
+        .sheet(item: Binding(
+            get: { model.activeSheet },
+            set: { sheet in
+                model.activeSheet = sheet
+                if sheet == nil { model.pendingDelete = nil }
+            }
+        )) { sheet in
+            switch sheet {
+            case .reclaim(let selection):
+                ReclaimSheet(model: model, selection: selection)
+            case .delete(let plan):
+                ConfirmSheet(model: model, plan: plan)
+            }
         }
         .onAppear {
             installKeyMonitor()

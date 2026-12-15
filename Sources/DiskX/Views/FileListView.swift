@@ -448,6 +448,12 @@ private struct FileRowView: View {
             sortMenu
         } else {
             // Item actions operate on the cursor row, so aim the cursor first.
+            if row.node.isDirectory {
+                Button("Reclaim...") {
+                    model.presentReclaim(for: row.node)
+                }
+                Divider()
+            }
             Button("Reveal in Finder (E)") {
                 model.moveCursorTo(index)
                 model.revealInFinder()
