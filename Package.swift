@@ -30,6 +30,13 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]),
+        .executableTarget(
+            name: "diskx-cli",
+            dependencies: ["DiskXCore"],
+            path: "Sources/diskx-cli",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]),
         .testTarget(
             name: "DiskXTests",
             dependencies: ["DiskXCore"],
