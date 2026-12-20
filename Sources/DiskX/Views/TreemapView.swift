@@ -54,6 +54,13 @@ private struct HoverReadout: Equatable {
 /// Keyboard is handled globally (KeyboardDispatch) — this view is mouse-only.
 struct TreemapView: View {
     let model: AppModel
+    var paneCornerRadius: CGFloat = PaneStyle.cornerRadius
+
+    /// Quiet inset inside `.paneCard(cornerRadius:)` so the treemap sits framed
+    /// with a concentric continuous corner radius (`paneCornerRadius - contentInset`).
+    private static let contentInset: CGFloat = 8
+    private static let selectionLineWidth: CGFloat = 2.5
+    private static let selectionEdgeMargin: CGFloat = 0.5
 
     @State private var cache = TileCache()
     @State private var hover: HoverReadout?
@@ -111,30 +118,68 @@ struct TreemapView: View {
                             cursorID: UInt64?,
                             markedIDs: Set<UInt64>,
                             hoveredID: UInt64?) -> some View {
-        Canvas(rendersAsynchronously: false) { context, _ in
-            // 1 — fills + hairline borders. Sub-tiles follow their parent in the
-            // array, so nesting reads as a slightly deeper wash.
+        Canvas(rendersAsynchronously: false) { context, size in
+            let mapRect = TreemapLayout.mapRect(for: size, inset: Self.contentInset)
+            guard mapRect.width > 0, mapRect.height > 0 else { return }
+
+            let outerRadius = TreemapLayout.concentricCornerRadius(
+                outerRadius: paneCornerRadius,
+                inset: Self.contentInset,
+                in: mapRect
+            )
+            let outerPath = RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                .path(in: mapRect)
+
+            var clipped = context
+            clipped.clip(to: outerPath)
+
+            // 1 — fills + interior hairline borders. Sub-tiles follow their parent in the
+            // array, so nesting reads as a slightly deeper wash. Top-level tiles omit edges
+            // flush with `mapRect` so outer borders aren't unevenly clipped by rounded corners;
+            // a unified rounded frame strokes `mapRect` cleanly below.
             for tile in tiles {
                 let path = Path(tile.rect)
-                context.fill(path, with: .color(Color.primary.opacity(Self.fillOpacity(for: tile.tier))))
-                context.stroke(path, with: .color(Color.primary.opacity(0.25)), lineWidth: 1)
+                clipped.fill(path, with: .color(Color.primary.opacity(Self.fillOpacity(for: tile.tier))))
+                if tile.isSubTile {
+                    clipped.stroke(path, with: .color(Color.primary.opacity(0.25)), lineWidth: 1)
+                } else {
+                    let borderPath = Self.interiorBorderPath(for: tile.rect, in: mapRect)
+                    if !borderPath.isEmpty {
+                        clipped.stroke(borderPath, with: .color(Color.primary.opacity(0.25)), lineWidth: 1)
+                    }
+                }
             }
             // 2 — hover wash.
             if let hoveredID, let hovered = tiles.last(where: { $0.id == hoveredID }) {
-                context.fill(Path(hovered.rect), with: .color(Color.primary.opacity(0.08)))
+                clipped.fill(Path(hovered.rect), with: .color(Color.primary.opacity(0.08)))
             }
             // 3 — mark hatching (diagonal lines, monochrome texture).
             for tile in tiles where markedIDs.contains(tile.id) {
-                Self.drawMarkHatch(context, in: tile.rect)
+                Self.drawMarkHatch(clipped, in: tile.rect)
             }
             // 4 — labels.
             for tile in tiles {
-                Self.drawLabel(context, tile: tile)
+                Self.drawLabel(clipped, tile: tile)
             }
-            // 5 — selection / cursor accent strokes on top of everything.
+            // 5 — unified outer border framing the treemap's rounded continuous corners.
+            let frameRect = mapRect.insetBy(dx: 0.5, dy: 0.5)
+            if frameRect.width > 0, frameRect.height > 0 {
+                let frameRadius = TreemapLayout.concentricCornerRadius(
+                    outerRadius: outerRadius,
+                    inset: 0.5,
+                    in: frameRect
+                )
+                let framePath = RoundedRectangle(cornerRadius: frameRadius, style: .continuous)
+                    .path(in: frameRect)
+                context.stroke(framePath, with: .color(Color.primary.opacity(0.25)), lineWidth: 1)
+            }
+            // 6 — selection / cursor accent strokes on top of everything, with outer
+            // corners concentrically rounded to match `outerPath`.
             for tile in tiles where selected.contains(tile.id) || tile.id == cursorID {
-                context.stroke(Path(tile.rect.insetBy(dx: 1.5, dy: 1.5)),
-                               with: .color(.accentColor), lineWidth: 2.5)
+                Self.drawSelection(clipped,
+                                   tileRect: tile.rect,
+                                   in: mapRect,
+                                   containerCornerRadius: outerRadius)
             }
         }
         .onContinuousHover { phase in
@@ -209,11 +254,12 @@ struct TreemapView: View {
     }
 
     private func readoutOffset(_ info: HoverReadout, in size: CGSize) -> CGSize {
+        let margin = Self.contentInset
         let estimatedWidth: CGFloat = 260
-        let x = min(max(info.location.x + 14, 4), max(4, size.width - estimatedWidth))
+        let x = min(max(info.location.x + 14, margin), max(margin, size.width - estimatedWidth - margin))
         var y = info.location.y + 18
-        if y > size.height - 34 { y = info.location.y - 34 }
-        return CGSize(width: x, height: max(4, y))
+        if y > size.height - 34 - margin { y = info.location.y - 34 }
+        return CGSize(width: x, height: max(margin, y))
     }
 
     // MARK: - Interaction
@@ -253,15 +299,16 @@ struct TreemapView: View {
                              rowsCount: Int,
                              listingFilter: ListingFilter,
                              showHidden: Bool) -> [TreemapTile] {
-        guard let current, size.width > 8, size.height > 8 else {
+        let mapRect = TreemapLayout.mapRect(for: size, inset: Self.contentInset)
+        guard let current, mapRect.width > 8, mapRect.height > 8 else {
             cache.key = nil
             cache.tiles = []
             cache.topLevelByID = [:]
             return []
         }
         let key = TileCacheKey(nodeID: current.id,
-                               width: size.width,
-                               height: size.height,
+                               width: mapRect.width,
+                               height: mapRect.height,
                                rowsCount: rowsCount,
                                allocated: current.allocatedSize,
                                hasAnalyzer: analyzer != nil,
@@ -269,7 +316,7 @@ struct TreemapView: View {
                                showHidden: showHidden)
         if cache.key == key { return cache.tiles }
         let built = Self.buildTiles(current: current,
-                                    size: size,
+                                    in: mapRect,
                                     analyzer: analyzer,
                                     listingFilter: listingFilter,
                                     showHidden: showHidden)
@@ -283,7 +330,7 @@ struct TreemapView: View {
     /// Pure placement pass: squarified layout of the current node's children,
     /// with one extra level of recursion inside large directory tiles.
     private static func buildTiles(current: FileNode,
-                                   size: CGSize,
+                                   in mapRect: CGRect,
                                    analyzer: ReclaimAnalyzer?,
                                    listingFilter: ListingFilter,
                                    showHidden: Bool) -> [TreemapTile] {
@@ -311,7 +358,7 @@ struct TreemapView: View {
 
         let byID = Dictionary(entries.map { ($0.node.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = entries.map { TreemapLayout.Item(id: $0.node.id, weight: Double($0.bytes)) }
-        let placements = TreemapLayout.layout(items: items, in: CGRect(origin: .zero, size: size))
+        let placements = TreemapLayout.layout(items: items, in: mapRect)
 
         var tiles: [TreemapTile] = []
         tiles.reserveCapacity(placements.count * 4)
@@ -368,6 +415,66 @@ struct TreemapView: View {
     }
 
     // MARK: - Drawing helpers
+
+    private static func interiorBorderPath(for rect: CGRect, in mapRect: CGRect) -> Path {
+        let outer = TreemapLayout.outerEdges(of: rect, in: mapRect)
+        var path = Path()
+        if !outer.contains(.top) {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
+        if !outer.contains(.bottom) {
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
+        if !outer.contains(.left) {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
+        if !outer.contains(.right) {
+            path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
+        return path
+    }
+
+    private static func roundedPath(in rect: CGRect, radii: TreemapLayout.CornerRadii) -> Path {
+        if radii == .zero {
+            return Path(rect)
+        }
+        return UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(
+                topLeading: radii.topLeft,
+                bottomLeading: radii.bottomLeft,
+                bottomTrailing: radii.bottomRight,
+                topTrailing: radii.topRight
+            ),
+            style: .continuous
+        ).path(in: rect)
+    }
+
+    private static func drawSelection(_ context: GraphicsContext,
+                                      tileRect: CGRect,
+                                      in mapRect: CGRect,
+                                      containerCornerRadius: CGFloat) {
+        guard let geometry = TreemapLayout.selectionGeometry(
+            for: tileRect,
+            in: mapRect,
+            containerCornerRadius: containerCornerRadius,
+            lineWidth: selectionLineWidth,
+            edgeMargin: selectionEdgeMargin
+        ) else { return }
+
+        switch geometry {
+        case let .stroke(rect, lineWidth, radii):
+            context.stroke(roundedPath(in: rect, radii: radii),
+                           with: .color(.accentColor),
+                           lineWidth: lineWidth)
+        case let .fill(rect, radii):
+            context.fill(roundedPath(in: rect, radii: radii),
+                         with: .color(.accentColor))
+        }
+    }
 
     /// Brightness encodes safety tier: the safer to delete, the brighter.
     private static func fillOpacity(for tier: SafetyTier) -> Double {

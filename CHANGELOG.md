@@ -7,13 +7,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [1.0.8] — 2026-11-12
+## [1.0.8] — 2026-12-20
 
-### Improved
+### Added & Improved
 
-- Added a visible Move to Trash action with a batch count in both the file list and map views.
-- Made Command-click, Shift-click, Shift-arrow, and Command-A selection work consistently before Command-Delete opens the batch confirmation sheet.
-- Returned keyboard focus to the file view after a click, retained selection across live list updates, and prevented an empty selection from deleting the cursor item.
+- **Multi-file Trash & Selection**:
+  Added a visible Move to Trash action with a batch count in both the file list and map views. Made Command-click, Shift-click, Shift-arrow, and Command-A selection work consistently before Command-Delete opens the batch confirmation sheet, returned keyboard focus after clicking, retained selection across live list updates, and prevented an empty selection from deleting the cursor item.
+- **All Files vs Reclaimable Toggle & Accurate Full Disk Access Detection**:
+  Added a segmented `All Files` / `Reclaimable` view toggle (`A`) across list and treemap views, along with accurate multi-probe Full Disk Access detection.
+- **Concentric Treemap Pane Edge & Selection Rendering**:
+  Inset the treemap canvas concentrically inside `.paneCard(cornerRadius: 14)`, replaced sharp clipped outer tile borders with interior dividers and a unified rounded frame, and updated selection/cursor strokes to follow concentric outer corner radii while keeping interior corners sharp. Added a breadcrumb divider in map-only mode and 5 geometry unit tests (88 tests total).
+- **Distribution & Notarization**:
+  Universal (`arm64` + `x86_64`) macOS 14+ build signed with Developer ID (`CYP Europe GmbH`), hardened runtime + timestamp, notarized by Apple, and stapled on both `DiskX.app` and `DiskX-1.0.8.dmg`. Also available via Homebrew Cask (`brew install --cask avantigroupai/tap/diskx`).
 
 ## [1.0.7] — 2026-10-06
 

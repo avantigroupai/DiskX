@@ -143,6 +143,105 @@ final class TreemapTests: XCTestCase {
     func testEmptyInput() {
         XCTAssertTrue(TreemapLayout.layout(items: [], in: CGRect(x: 0, y: 0, width: 100, height: 100)).isEmpty)
     }
+
+    func testMapRectAndConcentricRadius() {
+        let mapRect = TreemapLayout.mapRect(for: CGSize(width: 400, height: 300), inset: 8)
+        XCTAssertEqual(mapRect, CGRect(x: 8, y: 8, width: 384, height: 284))
+        XCTAssertEqual(TreemapLayout.concentricCornerRadius(outerRadius: 14, inset: 8, in: mapRect), 6, accuracy: 0.001)
+
+        // Degenerate container smaller than 2 * inset returns .zero.
+        XCTAssertEqual(TreemapLayout.mapRect(for: CGSize(width: 12, height: 12), inset: 8), .zero)
+        // Radius is clamped to half the shortest side of small rects.
+        let small = CGRect(x: 0, y: 0, width: 6, height: 20)
+        XCTAssertEqual(TreemapLayout.concentricCornerRadius(outerRadius: 14, inset: 8, in: small), 3, accuracy: 0.001)
+    }
+
+    func testOuterEdgeDetection() {
+        let container = CGRect(x: 8, y: 8, width: 400, height: 300)
+        let topLeft = CGRect(x: 8, y: 8, width: 200, height: 150)
+        XCTAssertEqual(TreemapLayout.outerEdges(of: topLeft, in: container), [.top, .left])
+
+        let interior = CGRect(x: 50, y: 50, width: 100, height: 100)
+        XCTAssertEqual(TreemapLayout.outerEdges(of: interior, in: container), [])
+
+        // Single full-pane tile touches all four outer edges.
+        XCTAssertEqual(TreemapLayout.outerEdges(of: container, in: container), .all)
+    }
+
+    func testSelectionGeometryConcentricAtTopLeftCorner() {
+        let container = CGRect(x: 8, y: 8, width: 400, height: 300)
+        let usersTile = CGRect(x: 8, y: 8, width: 220, height: 200)
+
+        let geometry = TreemapLayout.selectionGeometry(
+            for: usersTile,
+            in: container,
+            containerCornerRadius: 6,
+            lineWidth: 2.5,
+            edgeMargin: 0.5
+        )
+        guard case let .stroke(rect, lineWidth, radii) = geometry else {
+            return XCTFail("Expected .stroke geometry for normal tile")
+        }
+        // Centerline inset = edgeMargin (0.5) + lineWidth / 2 (1.25) = 1.75.
+        XCTAssertEqual(rect, usersTile.insetBy(dx: 1.75, dy: 1.75))
+        XCTAssertEqual(lineWidth, 2.5, accuracy: 0.001)
+        // Only the outer top-left corner is rounded concentrically (6 - 1.75 = 4.25);
+        // outer arc radius = 4.25 + 1.25 = 5.5, inner arc radius = 4.25 - 1.25 = 3.0.
+        XCTAssertEqual(radii.topLeft, 4.25, accuracy: 0.001)
+        XCTAssertEqual(radii.topRight, 0, accuracy: 0.001)
+        XCTAssertEqual(radii.bottomLeft, 0, accuracy: 0.001)
+        XCTAssertEqual(radii.bottomRight, 0, accuracy: 0.001)
+    }
+
+    func testSelectionGeometryAllFourCornersAndInterior() {
+        let container = CGRect(x: 8, y: 8, width: 400, height: 300)
+
+        let full = TreemapLayout.selectionGeometry(
+            for: container,
+            in: container,
+            containerCornerRadius: 6,
+            lineWidth: 2.5,
+            edgeMargin: 0.5
+        )
+        guard case let .stroke(_, _, fullRadii) = full else {
+            return XCTFail("Expected .stroke for full-pane tile")
+        }
+        XCTAssertEqual(fullRadii, TreemapLayout.CornerRadii(topLeft: 4.25, topRight: 4.25, bottomLeft: 4.25, bottomRight: 4.25))
+
+        let interiorTile = CGRect(x: 60, y: 60, width: 100, height: 80)
+        let interior = TreemapLayout.selectionGeometry(
+            for: interiorTile,
+            in: container,
+            containerCornerRadius: 6,
+            lineWidth: 2.5,
+            edgeMargin: 0.5
+        )
+        guard case let .stroke(_, _, interiorRadii) = interior else {
+            return XCTFail("Expected .stroke for interior tile")
+        }
+        XCTAssertEqual(interiorRadii, .zero)
+    }
+
+    func testSelectionGeometryClampsTinyCornerSliver() {
+        let container = CGRect(x: 8, y: 8, width: 400, height: 300)
+        let tinyBottomRight = CGRect(x: 405, y: 305, width: 3, height: 3)
+
+        let geometry = TreemapLayout.selectionGeometry(
+            for: tinyBottomRight,
+            in: container,
+            containerCornerRadius: 6,
+            lineWidth: 2.5,
+            edgeMargin: 0.5
+        )
+        guard case let .fill(rect, radii) = geometry else {
+            return XCTFail("Expected .fill fallback for tiny tile")
+        }
+        XCTAssertEqual(rect, CGRect(x: 405.5, y: 305.5, width: 2, height: 2))
+        XCTAssertEqual(radii.topLeft, 0, accuracy: 0.001)
+        XCTAssertEqual(radii.topRight, 0, accuracy: 0.001)
+        XCTAssertEqual(radii.bottomLeft, 0, accuracy: 0.001)
+        XCTAssertEqual(radii.bottomRight, 2, accuracy: 0.001)
+    }
 }
 
 /// Tree bookkeeping without touching the filesystem. Delete and undo must stay

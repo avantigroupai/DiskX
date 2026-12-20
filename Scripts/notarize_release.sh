@@ -90,7 +90,7 @@ TEAM_ID=$(sed -E 's/.*\(([A-Z0-9]+)\)$/\1/' <<<"$APP_IDENTITY")
 # `notarytool history` is the only reliable existence check.
 # ---------------------------------------------------------------------------
 find_notary_profile() {
-  local candidates=("${NOTARY_PROFILE:-}" DiskX-Notary WOS-Notary ProcessX-Notary notarytool)
+  local candidates=("${NOTARY_PROFILE:-}" DiskX-Notary CYP-Notary CYP-Europe-Notary WOS-Notary ProcessX-Notary notarytool)
   local p
   for p in "${candidates[@]}"; do
     [[ -z "$p" ]] && continue
@@ -335,7 +335,7 @@ xcrun stapler staple "$DMG"
 echo
 echo "==> Gatekeeper assessment"
 spctl --assess --type execute --verbose=2 "$APP"
-spctl --assess --type install --verbose=2 "$DMG"
+spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 xcrun stapler validate "$APP"
 xcrun stapler validate "$DMG"
 

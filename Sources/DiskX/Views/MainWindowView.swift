@@ -94,8 +94,8 @@ struct MainWindowView: View {
                     .frame(minWidth: 360)
                     .layoutPriority(1)
                     .padding(.trailing, 5)
-                TreemapView(model: model)
-                    .paneCard()
+                TreemapView(model: model, paneCornerRadius: PaneStyle.cornerRadius)
+                    .paneCard(cornerRadius: PaneStyle.cornerRadius)
                     .frame(minWidth: 300)
                     .padding(.leading, 5)
             }
@@ -105,9 +105,10 @@ struct MainWindowView: View {
         case .map:
             VStack(spacing: 0) {
                 FileListBreadcrumbOnly(model: model)
-                TreemapView(model: model)
+                Divider()
+                TreemapView(model: model, paneCornerRadius: PaneStyle.cornerRadius)
             }
-            .paneCard()
+            .paneCard(cornerRadius: PaneStyle.cornerRadius)
         }
     }
 

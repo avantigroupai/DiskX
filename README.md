@@ -18,9 +18,15 @@ Every existing analyzer sorts by raw size, which puts `/System` and your Photos 
 
 ## Download
 
-**[⬇ Download DiskX 1.0.8 (.dmg)](https://github.com/avantigroupai/DiskX/releases/latest)** — macOS 14 Sonoma or later, universal.
+**[Download DiskX 1.0.8 (.dmg)](https://github.com/avantigroupai/DiskX/releases/download/1.0.8/DiskX-1.0.8.dmg)** — macOS 14 Sonoma or later, universal (Apple Silicon + Intel).
 
-1.0.8 adds visible batch Trash controls and reliable macOS multi-file selection shortcuts.
+Or install with Homebrew:
+
+```bash
+brew install --cask avantigroupai/tap/diskx
+```
+
+1.0.8 adds visible batch Trash controls, reliable macOS multi-file selection shortcuts, the All Files vs Reclaimable toggle with accurate Full Disk Access detection, and concentric treemap edge rendering.
 
 Drag it to Applications and open it. No right-click → Open, no `xattr`, no
 Privacy & Security detour: it is Developer ID signed, notarized by Apple, and
