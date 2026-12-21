@@ -39,8 +39,23 @@ scratch_path_for_arch() {
   fi
 }
 
+SWIFT_BUILD_ARGS=( ${SWIFT_BUILD_FLAGS:-} )
+if [[ "$(xcode-select -p 2>/dev/null || true)" == "/Library/Developer/CommandLineTools" ]]; then
+  if [[ ${#SWIFT_BUILD_ARGS[@]} -eq 0 ]]; then
+    SWIFT_BUILD_ARGS=(--build-system native)
+  fi
+  if [[ -z "${SDKROOT:-}" ]]; then
+    DEFAULT_SDK="$(xcrun --show-sdk-path 2>/dev/null || true)"
+    if [[ "$DEFAULT_SDK" == *MacOSX27* || "$DEFAULT_SDK" == *MacOSX.sdk ]] \
+      && [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]] \
+      && [[ ! -e "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib" ]]; then
+      export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+    fi
+  fi
+fi
+
 for ARCH in "${ARCH_LIST[@]}"; do
-  swift build -c "$CONF" --arch "$ARCH" --scratch-path "$(scratch_path_for_arch "$ARCH")"
+  swift build ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} -c "$CONF" --arch "$ARCH" --scratch-path "$(scratch_path_for_arch "$ARCH")"
 done
 
 APP="$ROOT/${APP_NAME}.app"
