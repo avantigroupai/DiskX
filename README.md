@@ -182,8 +182,7 @@ reclaim analysis over the whole tree taking a further 1.2s.
 
 ## License
 
-Not yet licensed for redistribution — all rights reserved for now. If you want to
-use DiskX in your own project, open an issue.
+DiskX is open source under the [MIT License](LICENSE).
 
 <sub>Keywords: macOS disk space analyzer, Mac disk usage analyzer, disk explorer,
 storage analyzer, treemap disk visualizer, find large files, free up disk space,
