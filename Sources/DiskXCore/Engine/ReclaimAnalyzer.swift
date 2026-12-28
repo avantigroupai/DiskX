@@ -232,6 +232,43 @@ public final class ReclaimAnalyzer: @unchecked Sendable {
         return Self.computeStandalone(node: node, now: now)
     }
 
+    /// Returns safe-to-delete items within a folder, replacing any fully safe
+    /// subtree with its directory node so its contents are not listed individually.
+    public func safeReclaimItems(under folder: FileNode) -> [FileNode] {
+        var items: [FileNode] = []
+
+        @discardableResult
+        func collect(_ node: FileNode) -> Bool {
+            guard !node.isInaccessible else { return false }
+            let nodeInfo = info(for: node)
+            guard nodeInfo.tier != .protected else { return false }
+
+            if nodeInfo.tier.isSafeReclaim {
+                items.append(node)
+                return true
+            }
+
+            guard node.isDirectory, node.scanComplete else { return false }
+            let children = node.children
+            guard !children.isEmpty else { return false }
+
+            let firstChildItem = items.count
+            var allChildrenSafe = true
+            for child in children {
+                if !collect(child) { allChildrenSafe = false }
+            }
+            if allChildrenSafe {
+                items.removeSubrange(firstChildItem..<items.count)
+                items.append(node)
+                return true
+            }
+            return false
+        }
+
+        collect(folder)
+        return items
+    }
+
     /// Computes info for a single node without aggregation — used for nodes inside
     /// safe zones (e.g. children of node_modules) that the main pass didn't index.
     /// `classify` catches inherited context via path markers.

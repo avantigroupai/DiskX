@@ -179,6 +179,37 @@ final class ReclaimAnalyzerTests: XCTestCase {
         XCTAssertEqual(analyzer.info(for: tree.doc).safeReclaimBytes, 0)
     }
 
+    func testSafeReclaimItemsCollapseFullySafeFoldersButKeepMixedFolderItemsSeparate() {
+        let root = FileNode(id: makeID(), name: "/Users/tester", flags: [.directory], parent: nil)
+        let target = dir("Downloads", in: root)
+        let caches = dir("Caches", in: target, daysOld: 400)
+        file("cache.bin", in: caches, bytes: 100_000, daysOld: 400)
+        file("installer.dmg", in: target, bytes: 200_000, daysOld: 400)
+        file("important.pdf", in: target, bytes: 50_000, daysOld: 5)
+        caches.markScanComplete()
+        target.markScanComplete()
+        root.markScanComplete()
+
+        let analyzer = ReclaimAnalyzer()
+        analyzer.analyze(root: root)
+
+        let items = analyzer.safeReclaimItems(under: target)
+        XCTAssertEqual(items.map(\.id), [caches.id, target.children.first { $0.name == "installer.dmg" }!.id])
+    }
+
+    func testSafeReclaimItemsCollapseTheRequestedFolderWhenEverythingIsSafe() {
+        let root = FileNode(id: makeID(), name: "/Users/tester", flags: [.directory], parent: nil)
+        let target = dir("Downloads", in: root)
+        file("installer.dmg", in: target, bytes: 200_000, daysOld: 400)
+        target.markScanComplete()
+        root.markScanComplete()
+
+        let analyzer = ReclaimAnalyzer()
+        analyzer.analyze(root: root)
+
+        XCTAssertEqual(analyzer.safeReclaimItems(under: target).map(\.id), [target.id])
+    }
+
     /// The inversion that justifies the whole feature: a stale cache outranks a
     /// physically larger file the user actually cares about.
     func testStaleJunkOutranksBiggerPersonalFiles() {
